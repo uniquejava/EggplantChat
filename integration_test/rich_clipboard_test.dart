@@ -17,7 +17,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('copies PNG pixels through an isolated macOS pasteboard', (
+  testWidgets('copies original PNG pixels from the image preview', (
     tester,
   ) async {
     const channel = MethodChannel('eggplant_chat/test_pasteboard');
@@ -65,8 +65,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byType(Image));
+    await tester.pumpAndSettle();
     await tester.tap(
-      find.byType(Image),
+      find.byType(InteractiveViewer),
       buttons: kSecondaryMouseButton,
       kind: PointerDeviceKind.mouse,
     );

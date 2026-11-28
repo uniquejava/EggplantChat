@@ -208,7 +208,8 @@ class _ChatComposerState extends State<ChatComposer> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ShadTheme.of(context).colorScheme;
+    final theme = ShadTheme.of(context);
+    final colors = theme.colorScheme;
     return DropTarget(
       enable: !_sending,
       onDragEntered: (_) => setState(() => _dragging = true),
@@ -317,6 +318,9 @@ class _ChatComposerState extends State<ChatComposer> {
                   customStyles: AppTheme.editorStyles(
                     colors.foreground,
                     colors.mutedForeground,
+                  ),
+                  customStyleBuilder: AppTheme.editorLinkStyleBuilder(
+                    theme.brightness,
                   ),
                   onLaunchUrl: (_) async {},
                 ),

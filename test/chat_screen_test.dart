@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:eggplant_chat/app_theme.dart';
+import 'package:eggplant_chat/chat_composer.dart';
 import 'package:eggplant_chat/chat_screen.dart';
 import 'package:eggplant_chat/lan_service.dart';
+import 'package:eggplant_chat/message_bubble.dart';
 import 'package:eggplant_chat/models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
@@ -58,13 +61,22 @@ class RecordingService extends LanService {
 }
 
 void main() {
-  Future<void> showScreen(WidgetTester tester, RecordingService service) async {
+  Future<void> showScreen(
+    WidgetTester tester,
+    RecordingService service, {
+    bool dark = false,
+  }) async {
     tester.view.physicalSize = const Size(1180, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       ShadApp(
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        darkTheme: ShadThemeData(
+          brightness: Brightness.dark,
+          colorScheme: const ShadZincColorScheme.dark(),
+        ),
         localizationsDelegates: const [
           quill.FlutterQuillLocalizations.delegate,
         ],
@@ -79,6 +91,96 @@ void main() {
     final closing = service.close();
     await tester.pump();
     await closing;
+  }
+
+  for (final dark in [false, true]) {
+    testWidgets('links remain readable across chat surfaces (dark: $dark)', (
+      tester,
+    ) async {
+      const url = 'https://www.baidu.com';
+      final delta = [
+        {
+          'insert': url,
+          'attributes': {'link': url},
+        },
+        {'insert': ' '},
+        {
+          'insert': 'Styled link',
+          'attributes': {
+            'link': url,
+            'underline': true,
+            'color': '#F4F4F5',
+            'background': '#FFFFFF',
+          },
+        },
+        {'insert': '\n'},
+      ];
+      final service = RecordingService();
+      final peer = Peer(
+        id: newId(),
+        name: '对方',
+        host: '192.168.1.2',
+        port: lanPort,
+        platform: 'macos',
+      );
+      service.peers[peer.id] = peer;
+      for (final outgoing in [false, true]) {
+        service.messages.add(
+          ChatMessage(
+            id: newId(),
+            peerId: peer.id,
+            outgoing: outgoing,
+            kind: 'text',
+            time: DateTime.now(),
+            delta: delta,
+          ),
+        );
+      }
+      await showScreen(tester, service, dark: dark);
+      final composer = find.byType(ChatComposer);
+      final editor = tester.widget<quill.QuillEditor>(
+        find.descendant(of: composer, matching: find.byType(quill.QuillEditor)),
+      );
+      editor.controller.document = quill.Document.fromJson(delta);
+      await tester.pump();
+
+      final colors = ShadTheme.of(tester.element(composer)).colorScheme;
+      final outgoingBackground = dark
+          ? AppTheme.outgoingBubbleDark
+          : AppTheme.outgoingBubbleLight;
+      for (final (surface, background) in [
+        (composer, colors.background),
+        (find.byType(MessageBubble).at(0), colors.muted),
+        (find.byType(MessageBubble).at(1), outgoingBackground),
+      ]) {
+        for (final label in [url, 'Styled link']) {
+          final richText = tester.widget<RichText>(
+            find.descendant(
+              of: surface,
+              matching: find.textContaining(label, findRichText: true),
+            ),
+          );
+          TextStyle? linkStyle;
+          richText.text.visitChildren((span) {
+            if (span is TextSpan && span.text == label) linkStyle = span.style;
+            return true;
+          });
+          final style = linkStyle!;
+          final foreground = style.color!.computeLuminance();
+          final backdrop = Color.alphaBlend(
+            style.backgroundColor ?? Colors.transparent,
+            background,
+          ).computeLuminance();
+          final ratio = (foreground > backdrop)
+              ? (foreground + .05) / (backdrop + .05)
+              : (backdrop + .05) / (foreground + .05);
+          expect(ratio, greaterThanOrEqualTo(4.5), reason: '$surface: $label');
+          expect(style.decoration, TextDecoration.underline);
+          expect(style.decorationColor, style.color);
+        }
+      }
+      await closeScreen(tester, service);
+    });
   }
 
   testWidgets('failed handoff restores the originating conversation draft', (

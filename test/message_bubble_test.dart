@@ -5,6 +5,7 @@ import 'package:eggplant_chat/app_theme.dart';
 import 'package:eggplant_chat/models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -214,9 +215,12 @@ void main() {
   }
 
   for (final outgoing in [true, false]) {
-    testWidgets('image menu closes after Copy (outgoing: $outgoing)', (
+    testWidgets('image preview and context menu (outgoing: $outgoing)', (
       tester,
     ) async {
+      const smallImage =
+          'macos/Runner/Assets.xcassets/AppIcon.appiconset/'
+          'app_icon_128.png';
       final message = ChatMessage(
         id: newId(),
         peerId: newId(),
@@ -224,7 +228,7 @@ void main() {
         kind: 'image',
         time: DateTime.now(),
         name: 'image.png',
-        path: 'assets/branding/app-icon-1024-raw.png',
+        path: outgoing ? 'assets/branding/app-icon-1024-raw.png' : smallImage,
         status: 'sent',
       );
       await tester.pumpWidget(const ShadApp(home: Scaffold()));
@@ -252,10 +256,98 @@ void main() {
       expect(find.text('Save as…'), findsNothing);
       await tester.tap(find.byType(Image));
       await tester.pumpAndSettle();
-      expect(find.byType(InteractiveViewer), findsOneWidget);
-      await tester.tap(find.text('关闭'));
+      final viewer = find.byType(InteractiveViewer);
+      final close = find.byIcon(LucideIcons.x);
+      final window = tester.getRect(find.byType(Scaffold));
+      expect(
+        tester.getRect(viewer),
+        window.deflate(AppTheme.imagePreviewInset),
+      );
+      expect(find.text('另存为'), findsNothing);
+      expect(find.text('关闭'), findsNothing);
+      expect(find.text(message.name!), findsNothing);
+      expect(tester.getCenter(close).dx, greaterThan(window.center.dx));
+      expect(tester.getCenter(close).dy, lessThan(window.center.dy));
+
+      final preview = find.descendant(of: viewer, matching: find.byType(Image));
+      final fittedSize = tester.getSize(preview);
+      expect(
+        fittedSize,
+        Size.square(outgoing ? tester.getSize(viewer).shortestSide : 128),
+      );
+      await tester.tap(preview);
       await tester.pumpAndSettle();
-      expect(find.byType(InteractiveViewer), findsNothing);
+      expect(viewer, findsOneWidget);
+      expect(find.text('Copy'), findsNothing);
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          kind: PointerDeviceKind.mouse,
+          position: window.center,
+          scrollDelta: const Offset(0, -120),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getRect(preview).width, greaterThan(fittedSize.width));
+      await tester.tap(
+        viewer,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Save as…'), findsOneWidget);
+      expect(find.text('Delete'), findsNothing);
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+      expect(find.text('Copy'), findsNothing);
+      expect(viewer, findsOneWidget);
+
+      MethodCall? saveRequest;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/file_selector'),
+        (call) async {
+          saveRequest = call;
+          return null;
+        },
+      );
+      await tester.tap(
+        viewer,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save as…'));
+      await tester.pumpAndSettle();
+      expect(saveRequest?.method, 'getSavePath');
+      expect(saveRequest?.arguments['suggestedName'], message.name);
+      expect(find.text('Save as…'), findsNothing);
+      expect(viewer, findsOneWidget);
+
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(viewer, findsNothing);
+
+      await tester.tap(find.byType(Image));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(viewer, findsNothing);
+
+      await tester.tap(find.byType(Image));
+      await tester.pumpAndSettle();
+      final backdrop = Offset(
+        tester.getRect(viewer).left + 8,
+        window.center.dy,
+      );
+      expect(tester.getRect(preview).contains(backdrop), isFalse);
+      await tester.tapAt(backdrop);
+      await tester.pumpAndSettle();
+      expect(viewer, findsNothing);
+
+      await tester.tap(find.byType(Image));
+      await tester.pumpAndSettle();
+      await tester.tapAt(Offset(8, window.center.dy));
+      await tester.pumpAndSettle();
+      expect(viewer, findsNothing);
       expect(tester.getSize(find.byType(Image)).width, lessThanOrEqualTo(320));
       expect(tester.getSize(find.byType(Image)).height, lessThanOrEqualTo(360));
       await tester.tap(

@@ -112,103 +112,145 @@ class _MessageBubbleState extends State<MessageBubble> {
     }
   }
 
-  List<ShadContextMenuItem> _menu() {
+  List<ShadContextMenuItem> _menu({bool preview = false}) {
     final m = widget.message;
     final busy = ['sending', 'receiving'].contains(m.status);
+    final canReadAttachment = m.path != null && (preview || !busy);
     return [
       ShadContextMenuItem(
-        enabled: m.kind == 'text' || (m.path != null && !busy),
+        enabled: m.kind == 'text' || canReadAttachment,
         onPressed: () async {
           try {
             await copyMessage(m);
           } on Object catch (error) {
-            widget.onError('复制失败：$error');
+            if (mounted) widget.onError('复制失败：$error');
           }
         },
         child: const Text('Copy'),
       ),
       if (m.kind != 'text')
         ShadContextMenuItem(
-          enabled: m.path != null && !busy,
-          onPressed: _save,
+          enabled: canReadAttachment,
+          onPressed: () => _save(m),
           child: const Text('Save as…'),
         ),
-      ShadContextMenuItem(
-        enabled: !busy,
-        onPressed: () async {
-          final confirmed = await showShadDialog<bool>(
-            context: context,
-            barrierColor: const Color(0x33000000),
-            builder: (dialogContext) => ShadDialog(
-              title: const Text('删除这条消息？'),
-              actions: [
-                ShadButton.outline(
-                  onPressed: () => Navigator.of(dialogContext).pop(false),
-                  child: const Text('取消'),
-                ),
-                ShadButton.destructive(
-                  onPressed: () => Navigator.of(dialogContext).pop(true),
-                  child: const Text('删除'),
-                ),
-              ],
-            ),
-          );
-          if (confirmed != true || !mounted) return;
-          try {
-            await widget.onDelete();
-          } on Object catch (error) {
-            widget.onError('删除失败：$error');
-          }
-        },
-        child: const Text('Delete'),
-      ),
+      if (!preview)
+        ShadContextMenuItem(
+          enabled: !busy,
+          onPressed: () async {
+            final confirmed = await showShadDialog<bool>(
+              context: context,
+              barrierColor: const Color(0x33000000),
+              builder: (dialogContext) => ShadDialog(
+                title: const Text('删除这条消息？'),
+                actions: [
+                  ShadButton.outline(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('取消'),
+                  ),
+                  ShadButton.destructive(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('删除'),
+                  ),
+                ],
+              ),
+            );
+            if (confirmed != true || !mounted) return;
+            try {
+              await widget.onDelete();
+            } on Object catch (error) {
+              if (mounted) widget.onError('删除失败：$error');
+            }
+          },
+          child: const Text('Delete'),
+        ),
     ];
   }
 
-  Future<void> _save() async {
+  Future<void> _save(ChatMessage message) async {
     try {
+      final file = File(message.path!);
       final location = await getSaveLocation(
-        suggestedName: widget.message.name!.replaceAll(
+        suggestedName: (message.name ?? file.uri.pathSegments.last).replaceAll(
           RegExp(r'[\\/:*?"<>|\x00-\x1f]'),
           '_',
         ),
       );
       if (location != null) {
-        await File(widget.message.path!).copy(location.path);
+        await file.copy(location.path);
       }
     } on Object catch (error) {
-      widget.onError('保存失败：$error');
+      if (mounted) widget.onError('保存失败：$error');
     }
   }
 
-  Future<void> _viewImage() => showShadDialog<void>(
-    context: context,
-    builder: (dialogContext) => ShadDialog(
-      title: Text(widget.message.name ?? '图片'),
-      actions: [
-        ShadButton.outline(onPressed: _save, child: const Text('另存为')),
-        ShadButton(
-          onPressed: () => Navigator.of(dialogContext).pop(),
-          child: const Text('关闭'),
-        ),
-      ],
-      child: SizedBox(
-        width: MediaQuery.sizeOf(dialogContext).width * .8,
-        height: MediaQuery.sizeOf(dialogContext).height * .7,
-        child: InteractiveViewer(
-          minScale: 1,
-          maxScale: 12,
-          child: Center(
-            child: Image.file(
-              File(widget.message.path!),
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => const Text('图片预览不可用'),
+  Future<void> _viewImage() {
+    final image = File(widget.message.path!);
+    final name = widget.message.name ?? '图片';
+    final menuItems = _menu(preview: true);
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭图片预览',
+      barrierColor: AppTheme.imagePreviewScrim,
+      pageBuilder: (dialogContext, _, _) => SafeArea(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(AppTheme.imagePreviewInset),
+              child: ShadContextMenuRegion(
+                items: menuItems,
+                tapEnabled: false,
+                child: InteractiveViewer(
+                  minScale: 1,
+                  maxScale: 12,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        excludeFromSemantics: true,
+                        onTap: () => Navigator.of(dialogContext).pop(),
+                      ),
+                      Center(
+                        child: Image.file(
+                          image,
+                          fit: BoxFit.scaleDown,
+                          semanticLabel: name,
+                          errorBuilder: (_, _, _) => const Text(
+                            '图片预览不可用',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ),
+            Positioned(
+              top: AppTheme.imagePreviewInset / 2,
+              right: AppTheme.imagePreviewInset / 2,
+              child: ShadTooltip(
+                builder: (_) => const Text('关闭图片预览'),
+                child: ShadIconButton.secondary(
+                  width: 48,
+                  height: 48,
+                  icon: const Icon(
+                    LucideIcons.x,
+                    size: 20,
+                    semanticLabel: '关闭图片预览',
+                  ),
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   void dispose() {
@@ -222,9 +264,10 @@ class _MessageBubbleState extends State<MessageBubble> {
   @override
   Widget build(BuildContext context) {
     final m = widget.message;
-    final colors = ShadTheme.of(context).colorScheme;
+    final theme = ShadTheme.of(context);
+    final colors = theme.colorScheme;
     final bubbleColor = m.outgoing
-        ? (ShadTheme.of(context).brightness == Brightness.dark
+        ? (theme.brightness == Brightness.dark
               ? AppTheme.outgoingBubbleDark
               : AppTheme.outgoingBubbleLight)
         : colors.muted;
@@ -340,6 +383,11 @@ class _MessageBubbleState extends State<MessageBubble> {
                                               colors.foreground,
                                               colors.mutedForeground,
                                             ),
+                                            customStyleBuilder:
+                                                AppTheme.editorLinkStyleBuilder(
+                                                  theme.brightness,
+                                                  outgoing: m.outgoing,
+                                                ),
                                             onLaunchUrl: (_) async {},
                                           ),
                                         )

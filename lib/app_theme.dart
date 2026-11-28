@@ -8,6 +8,8 @@ abstract final class AppTheme {
   static const outgoingBubbleDark = Color(0xFF294A30);
   static const pdfIconLight = Color(0xFFB91C1C);
   static const pdfIconDark = Color(0xFFF87171);
+  static const imagePreviewScrim = Color(0xE6000000);
+  static const imagePreviewInset = 24.0;
   static const composerHeight = 104.0;
   static const windowControlsHeight = 32.0;
   static const railWidth = 64.0;
@@ -26,6 +28,28 @@ abstract final class AppTheme {
     height: 1.65,
     fontFamilyFallback: fontFallback,
   );
+
+  static TextStyle Function(Attribute) editorLinkStyleBuilder(
+    Brightness brightness, {
+    bool outgoing = false,
+  }) {
+    final color = switch ((brightness, outgoing)) {
+      (Brightness.light, false) => const Color(0xFF2556A6),
+      (Brightness.dark, false) => const Color(0xFF9BC3FF),
+      (Brightness.light, true) => const Color(0xFF18513B),
+      (Brightness.dark, true) => const Color(0xFFB7EBCB),
+    };
+    final style = TextStyle(
+      color: color,
+      decorationColor: color,
+      backgroundColor: Colors.transparent,
+    );
+    // Quill applies custom styles after the colors carried in pasted text.
+    return (attribute) =>
+        attribute.key == Attribute.link.key && attribute.value != null
+        ? style
+        : const TextStyle();
+  }
 
   static DefaultStyles editorStyles(Color foreground, Color mutedForeground) =>
       DefaultStyles(
