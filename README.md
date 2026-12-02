@@ -44,6 +44,12 @@ flutter build macos --release   # Windows 请替换为 windows
 
 产物及 `.sha256` 校验文件将生成在 `build/installer/` 目录下。常用参数：`-SkipBuild`（跳过编译）、`-IsccPath`（指定 `ISCC.exe`）、`-RuntimeDir`（指定 `Microsoft.VC143.CRT` 目录）。
 
+### GitHub Actions
+
+向 `main` 推送或提交 PR 时，CI 会在 macOS 上运行 `flutter analyze` 和 `flutter test`，并分别构建 macOS DMG 和 Windows x64 安装程序。两个安装包及其 SHA-256 校验文件可从该次 Actions 运行的 **Artifacts** 下载。
+
+发布时，先更新 `pubspec.yaml` 中的版本，再为对应提交推送标签（如 `v0.1.0`）。Release 工作流会重新检查并构建该标签的代码，两个平台都成功后，将安装包和校验文件上传至 [GitHub Releases](https://github.com/uniquejava/EggplantChat/releases)。也可用 `gh workflow run release.yml --ref v0.1.0` 手动发布已有标签。
+
 ## 界面规范
 
 界面设计与交互约定详见 [docs/design.md](docs/design.md)。

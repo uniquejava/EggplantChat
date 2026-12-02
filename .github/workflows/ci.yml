@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            runner: macos-latest
+          - platform: windows
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+
+      - run: flutter pub get --enforce-lockfile
+      - name: Analyze and test
+        if: runner.os == 'macOS'
+        run: |
+          flutter analyze --no-pub
+          flutter test --no-pub
+
+      - name: Build Release
+        run: flutter build ${{ matrix.platform }} --release --no-pub
+
+      - name: Package macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          app="build/macos/Build/Products/Release/EggplantChat.app"
+          version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+          mkdir -p build/installer "$RUNNER_TEMP/dmg-stage"
+          ditto "$app" "$RUNNER_TEMP/dmg-stage/EggplantChat.app"
+          ln -s /Applications "$RUNNER_TEMP/dmg-stage/Applications"
+          cd build/installer
+          dmg="EggplantChat-$version-$(git rev-parse --short HEAD)-macos.dmg"
+          hdiutil create -volname EggplantChat -srcfolder "$RUNNER_TEMP/dmg-stage" -format UDZO "$dmg"
+          shasum -a 256 "$dmg" > "$dmg.sha256"
+
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        run: choco install innosetup --version=6.7.1 --yes --no-progress
+
+      - name: Package Windows installer
+        if: runner.os == 'Windows'
+        run: .\windows\installer\build.ps1 -SkipBuild
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EggplantChat-${{ matrix.platform }}
+          path: build/installer/EggplantChat-*
+          if-no-files-found: error
