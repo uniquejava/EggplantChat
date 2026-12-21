@@ -53,7 +53,7 @@ flutter build macos --release   # Windows 请替换为 windows
 
 ### GitHub Actions
 
-向 `main` 推送或提交 PR 时，CI 在 macOS 和 Windows 上运行单元与组件测试，在 macOS 上额外运行静态分析和原生剪贴板集成测试。两个平台各自构建安装包及 SHA-256 校验文件，可从该次 Actions 运行的 **Artifacts** 下载。
+提交 PR 时，CI 在 macOS 和 Windows 上运行单元与组件测试，在 macOS 上额外运行静态分析和原生剪贴板集成测试。两个平台各自构建安装包及 SHA-256 校验文件，可从该次 Actions 运行的 **Artifacts** 下载。推送版本标签时，Release 工作流会执行同样的检查并上传发布文件。
 
 发布时，先更新 `pubspec.yaml` 中的版本，再为对应提交推送标签。例如，版本 `0.1.0+1` 对应标签 `v0.1.0`。Release 工作流先核对标签与版本，再运行双平台检查与构建。全部通过后，安装包和校验文件会上传至 [GitHub Releases](https://github.com/uniquejava/EggplantChat/releases)。也可用 `gh workflow run release.yml --ref v0.1.0` 手动发布已有标签。
 
