@@ -172,11 +172,13 @@ void main() {
       final received = b.messages.single;
       expect(received.status, 'sent');
       expect(received.name, '报告与图片.bin');
+      expect(File(received.path!).uri.pathSegments.last, '报告与图片.bin');
       expect(await File(received.path!).readAsBytes(), bytes);
       expect(received.digest, sha256.convert(bytes).toString());
       await file.delete();
       await a.retry(a.messages.single);
       expect(a.messages.single.status, 'sent');
+      expect(File(a.messages.single.path!).uri.pathSegments.last, '报告与图片.bin');
       expect(b.messages, hasLength(1));
       final png = base64Decode(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII=',
@@ -184,10 +186,12 @@ void main() {
       final image = await File('${temporary.path}/图片.png').writeAsBytes(png);
       await a.sendFile(peer, image);
       expect(b.messages.last.kind, 'image');
+      expect(File(b.messages.last.path!).uri.pathSegments.last, '图片.png');
       expect(await File(b.messages.last.path!).readAsBytes(), png);
       await b.sendFile(b.peers[a.id]!, image);
       expect(a.messages.last.outgoing, isFalse);
       expect(a.messages.last.status, 'sent');
+      expect(File(a.messages.last.path!).uri.pathSegments.last, '图片.png');
       expect(await File(a.messages.last.path!).readAsBytes(), png);
     },
   );

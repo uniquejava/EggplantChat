@@ -267,3 +267,44 @@ String fileSize(int bytes) {
   }
   return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
 }
+
+String _truncateUtf8(String value, int maxBytes) {
+  var result = '';
+  for (final character in value.characters) {
+    final candidate = '$result$character';
+    if (utf8.encode(candidate).length > maxBytes) break;
+    result = candidate;
+  }
+  return result;
+}
+
+/// Returns a filename that can safely be used inside an attachment directory.
+///
+/// Attachment metadata comes from another device, so it must never be allowed
+/// to add path separators or platform-reserved characters to the local path.
+String safeAttachmentFileName(String name) {
+  const maxFileNameBytes = 240;
+  var value = name.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_');
+  value = value.trim().replaceFirst(RegExp(r'[. ]+$'), '');
+  if (value.isEmpty || value == '.' || value == '..') return 'attachment';
+  if (RegExp(
+    r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$',
+    caseSensitive: false,
+  ).hasMatch(value)) {
+    value = '_$value';
+  }
+  if (utf8.encode(value).length <= maxFileNameBytes) return value;
+
+  final extensionIndex = value.lastIndexOf('.');
+  final extension = extensionIndex > 0 ? value.substring(extensionIndex) : '';
+  if (extension.isNotEmpty &&
+      utf8.encode(extension).length < maxFileNameBytes) {
+    final stem = value.substring(0, extensionIndex);
+    final truncatedStem = _truncateUtf8(
+      stem,
+      maxFileNameBytes - utf8.encode(extension).length,
+    );
+    return '$truncatedStem$extension';
+  }
+  return _truncateUtf8(value, maxFileNameBytes);
+}

@@ -135,6 +135,12 @@ class _MessageBubbleState extends State<MessageBubble> {
           onPressed: () => _save(m),
           child: const Text('Save as…'),
         ),
+      if (m.kind != 'text')
+        ShadContextMenuItem(
+          enabled: canReadAttachment,
+          onPressed: () => _showInFolder(m),
+          child: const Text('Show in folder'),
+        ),
       if (!preview)
         ShadContextMenuItem(
           enabled: !busy,
@@ -182,6 +188,26 @@ class _MessageBubbleState extends State<MessageBubble> {
       }
     } on Object catch (error) {
       if (mounted) widget.onError('保存失败：$error');
+    }
+  }
+
+  Future<void> _showInFolder(ChatMessage message) async {
+    try {
+      final path = message.path;
+      if (path == null) return;
+      final file = File(path).absolute;
+      if (!await file.exists()) {
+        throw const FileSystemException('文件不存在');
+      }
+      if (Platform.isWindows) {
+        await Process.start('explorer.exe', ['/select,${file.path}']);
+      } else if (Platform.isMacOS) {
+        await Process.start('open', ['-R', file.path]);
+      } else {
+        await Process.start('xdg-open', [file.parent.path]);
+      }
+    } on Object catch (error) {
+      if (mounted) widget.onError('打开文件夹失败：$error');
     }
   }
 

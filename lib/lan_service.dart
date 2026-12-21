@@ -127,7 +127,32 @@ class LanService {
     );
     _server!.idleTimeout = const Duration(seconds: 30);
     await _removeInterruptedDownloads();
-    await save();
+    final previousPaths = {
+      for (final message in messages) message: message.path,
+    };
+    await _restoreAttachmentNames();
+    try {
+      await save();
+    } on Object {
+      for (final entry in previousPaths.entries) {
+        final oldPath = entry.value;
+        final currentPath = entry.key.path;
+        if (oldPath == null || currentPath == null || oldPath == currentPath) {
+          continue;
+        }
+        final oldFile = File(oldPath);
+        final currentFile = File(currentPath);
+        if (!await oldFile.exists() && await currentFile.exists()) {
+          try {
+            await currentFile.rename(oldPath);
+          } on FileSystemException {
+            // Keep the renamed path if rollback also fails.
+          }
+        }
+        entry.key.path = oldPath;
+      }
+      rethrow;
+    }
     _server!.listen(
       (request) => unawaited(handleRequest(request)),
       onError: (Object error) {
@@ -188,6 +213,32 @@ class LanService {
             entry.uri.path.substring(received.uri.path.length),
           )) {
         await entry.delete();
+      }
+    }
+  }
+
+  Future<void> _restoreAttachmentNames() async {
+    for (final message in messages) {
+      if (message.kind == 'text' ||
+          message.path == null ||
+          message.name == null) {
+        continue;
+      }
+      final file = File(message.path!);
+      if (file.uri.pathSegments.last != 'content' || !await file.exists()) {
+        continue;
+      }
+      final target = File(
+        '${file.parent.path}/${safeAttachmentFileName(message.name!)}',
+      );
+      if (await target.exists()) {
+        message.path = target.path;
+        continue;
+      }
+      try {
+        message.path = (await file.rename(target.path)).path;
+      } on FileSystemException {
+        // Keep the old path if the file cannot be renamed on this filesystem.
       }
     }
   }
@@ -671,7 +722,9 @@ class LanService {
               message.digest) {
         throw const FormatException('附件校验失败，请重新发送');
       }
-      final file = await partial.rename('${folder.path}/content');
+      final file = await partial.rename(
+        '${folder.path}/${safeAttachmentFileName(message.name!)}',
+      );
       message.path = file.path;
       message.status = 'sent';
       message.progress = 1;
@@ -711,7 +764,9 @@ class LanService {
     await folder.create(recursive: true);
     final ChatMessage message;
     try {
-      final snapshot = await file.copy('${folder.path}/content');
+      final snapshot = await file.copy(
+        '${folder.path}/${safeAttachmentFileName(name)}',
+      );
       final size = checkedAttachmentSize(await snapshot.length());
       final image = RegExp(
         r'\.(png|jpe?g|gif|webp|bmp)$',

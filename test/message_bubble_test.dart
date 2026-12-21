@@ -213,6 +213,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Save as…'), findsOneWidget);
+      expect(find.text('Show in folder'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
