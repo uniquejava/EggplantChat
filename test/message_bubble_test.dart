@@ -32,6 +32,7 @@ void main() {
                 children: [
                   for (var i = 0; i < 3; i++)
                     MessageBubble(
+                      onCopy: () async {},
                       senderName: i == 0 ? '对方' : '我',
                       message: ChatMessage(
                         id: '$i',
@@ -109,6 +110,7 @@ void main() {
       ShadApp(
         home: Scaffold(
           body: MessageBubble(
+            onCopy: () async {},
             senderName: '我',
             message: ChatMessage(
               id: newId(),
@@ -177,6 +179,7 @@ void main() {
         ShadApp(
           home: Scaffold(
             body: MessageBubble(
+              onCopy: () async {},
               senderName: '我',
               message: ChatMessage(
                 id: newId(),
@@ -218,6 +221,7 @@ void main() {
     testWidgets('image preview and context menu (outgoing: $outgoing)', (
       tester,
     ) async {
+      var copies = 0;
       const smallImage =
           'macos/Runner/Assets.xcassets/AppIcon.appiconset/'
           'app_icon_128.png';
@@ -232,16 +236,29 @@ void main() {
         status: 'sent',
       );
       await tester.pumpWidget(const ShadApp(home: Scaffold()));
-      await tester.runAsync(
-        () => precacheImage(
-          FileImage(File(message.path!)),
-          tester.element(find.byType(Scaffold)),
-        ),
-      );
+      final context = tester.element(find.byType(Scaffold));
+      final ratio = MediaQuery.devicePixelRatioOf(context);
+      final fileImage = FileImage(File(message.path!));
+      await tester.runAsync(() async {
+        await precacheImage(fileImage, context);
+        if (!context.mounted) return;
+        await precacheImage(
+          ResizeImage(
+            fileImage,
+            width: (320 * ratio).ceil(),
+            height: (360 * ratio).ceil(),
+            policy: ResizeImagePolicy.fit,
+          ),
+          context,
+        );
+      });
       await tester.pumpWidget(
         ShadApp(
           home: Scaffold(
             body: MessageBubble(
+              onCopy: () async {
+                copies++;
+              },
               senderName: outgoing ? '我' : '对方',
               message: message,
               onRetry: () {},
@@ -252,9 +269,15 @@ void main() {
         ),
       );
       await tester.pump();
+      final thumbnail = find.byType(Image);
+      final provider = tester.widget<Image>(thumbnail).image as ResizeImage;
+      expect(provider.policy, ResizeImagePolicy.fit);
+      expect(provider.width, (320 * ratio).ceil());
+      expect(provider.height, (360 * ratio).ceil());
+      expect(tester.getSize(thumbnail), Size.square(outgoing ? 320 : 128));
       expect(find.text('另存为'), findsNothing);
       expect(find.text('Save as…'), findsNothing);
-      await tester.tap(find.byType(Image));
+      await tester.tap(thumbnail);
       await tester.pumpAndSettle();
       final viewer = find.byType(InteractiveViewer);
       final close = find.byIcon(LucideIcons.x);
@@ -296,8 +319,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Save as…'), findsOneWidget);
       expect(find.text('Delete'), findsNothing);
+      expect(copies, 0);
       await tester.tap(find.text('Copy'));
       await tester.pumpAndSettle();
+      expect(copies, 1);
       expect(find.text('Copy'), findsNothing);
       expect(viewer, findsOneWidget);
 

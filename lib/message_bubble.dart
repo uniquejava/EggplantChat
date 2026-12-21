@@ -9,7 +9,6 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'app_theme.dart';
 import 'models.dart';
-import 'rich_clipboard.dart';
 
 Widget _fileIcon(String? name, BuildContext context) {
   final theme = ShadTheme.of(context);
@@ -80,12 +79,14 @@ class MessageBubble extends StatefulWidget {
   const MessageBubble({
     super.key,
     required this.message,
+    required this.onCopy,
     required this.senderName,
     required this.onRetry,
     required this.onError,
     required this.onDelete,
   });
   final ChatMessage message;
+  final Future<void> Function() onCopy;
   final String senderName;
   final VoidCallback onRetry;
   final Future<void> Function() onDelete;
@@ -121,7 +122,7 @@ class _MessageBubbleState extends State<MessageBubble> {
         enabled: m.kind == 'text' || canReadAttachment,
         onPressed: () async {
           try {
-            await copyMessage(m);
+            await widget.onCopy();
           } on Object catch (error) {
             if (mounted) widget.onError('复制失败：$error');
           }
@@ -288,6 +289,8 @@ class _MessageBubbleState extends State<MessageBubble> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final width = min(560.0, constraints.maxWidth * .72);
+            final thumbnailWidth = min(320.0, width);
+            final pixelRatio = MediaQuery.devicePixelRatioOf(context);
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
@@ -416,14 +419,26 @@ class _MessageBubbleState extends State<MessageBubble> {
                                                       child: ConstrainedBox(
                                                         constraints:
                                                             BoxConstraints(
-                                                              maxWidth: min(
-                                                                width,
-                                                                320,
-                                                              ),
+                                                              maxWidth:
+                                                                  thumbnailWidth,
                                                               maxHeight: 360,
                                                             ),
-                                                        child: Image.file(
-                                                          File(m.path!),
+                                                        child: Image(
+                                                          image: ResizeImage(
+                                                            FileImage(
+                                                              File(m.path!),
+                                                            ),
+                                                            width:
+                                                                (thumbnailWidth *
+                                                                        pixelRatio)
+                                                                    .ceil(),
+                                                            height:
+                                                                (360 * pixelRatio)
+                                                                    .ceil(),
+                                                            policy:
+                                                                ResizeImagePolicy
+                                                                    .fit,
+                                                          ),
                                                           fit: BoxFit.contain,
                                                           errorBuilder:
                                                               (

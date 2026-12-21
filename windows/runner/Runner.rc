@@ -93,7 +93,7 @@ BEGIN
             VALUE "FileDescription", "EggplantChat" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "eggplant_chat" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 dev.cyper. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 uniquejava. All rights reserved." "\0"
             VALUE "OriginalFilename", "eggplant_chat.exe" "\0"
             VALUE "ProductName", "EggplantChat" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

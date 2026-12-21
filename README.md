@@ -4,9 +4,18 @@
 
 ![EggplantChat 局域网文件传输界面](docs/images/lan-file-transfer.png)
 
+## 安装
+
+从 [GitHub Releases](https://github.com/uniquejava/EggplantChat/releases) 下载对应平台的安装包。
+
+- **macOS 13 或更高版本**：打开 DMG，将 EggplantChat 拖入「应用程序」，然后双击启动。目前分发的应用未经 Apple 公证。如果首次启动时系统提示无法验证开发者，请先确认安装包来自本项目的发布页，再前往「系统设置」→「隐私与安全性」，在 EggplantChat 提示旁点「仍要打开」并确认。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
+- **Windows 10/11 x64**：双击 `*-windows-x64-setup.exe` 并按向导安装。安装包内置运行库，无需管理员权限。升级或卸载时会保留本地聊天数据与接收文件。
+
 ## 使用说明
 
 在处于同一局域网的多台设备上分别启动应用，点击「附近设备」即可建立连接并收发消息与文件。若列表中未显示目标设备，可手动刷新，或通过 IP 地址直连（默认端口 `53318`）。
+
+在「本机设置 → 关于 EggplantChat」中可以查看当前版本，访问[作者 uniquejava 的 GitHub 主页](https://github.com/uniquejava)和[项目仓库](https://github.com/uniquejava/EggplantChat)。
 
 - **传输限制**：单文件最大支持 10 GB，文件夹需先压缩为归档文件后发送。
 - **数据存储**：接收的文件与聊天记录保存在本地应用数据目录，可在应用设置中查看具体路径。
@@ -23,8 +32,6 @@ flutter run --profile -d macos
 ```
 
 Windows 平台将 `-d macos` 替换为 `-d windows` 即可。
-
-如使用 Windows 预打包安装程序（`EggplantChat-<版本>-<提交号>-windows-x64-setup.exe`，支持 Windows 10/11 x64），双击按向导安装即可。安装包内置运行库且无需管理员权限，升级或卸载时均会保留本地聊天数据与接收文件。
 
 ## 开发与构建
 
@@ -46,9 +53,9 @@ flutter build macos --release   # Windows 请替换为 windows
 
 ### GitHub Actions
 
-向 `main` 推送或提交 PR 时，CI 会在 macOS 上运行 `flutter analyze` 和 `flutter test`，并分别构建 macOS DMG 和 Windows x64 安装程序。两个安装包及其 SHA-256 校验文件可从该次 Actions 运行的 **Artifacts** 下载。
+向 `main` 推送或提交 PR 时，CI 在 macOS 和 Windows 上运行单元与组件测试，在 macOS 上额外运行静态分析和原生剪贴板集成测试。两个平台各自构建安装包及 SHA-256 校验文件，可从该次 Actions 运行的 **Artifacts** 下载。
 
-发布时，先更新 `pubspec.yaml` 中的版本，再为对应提交推送标签（如 `v0.1.0`）。Release 工作流会重新检查并构建该标签的代码，两个平台都成功后，将安装包和校验文件上传至 [GitHub Releases](https://github.com/uniquejava/EggplantChat/releases)。也可用 `gh workflow run release.yml --ref v0.1.0` 手动发布已有标签。
+发布时，先更新 `pubspec.yaml` 中的版本，再为对应提交推送标签。例如，版本 `0.1.0+1` 对应标签 `v0.1.0`。Release 工作流先核对标签与版本，再运行双平台检查与构建。全部通过后，安装包和校验文件会上传至 [GitHub Releases](https://github.com/uniquejava/EggplantChat/releases)。也可用 `gh workflow run release.yml --ref v0.1.0` 手动发布已有标签。
 
 ## 界面规范
 

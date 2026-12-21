@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:url_launcher/link.dart';
 import 'package:window_manager/window_manager.dart';
 
 class RecordingService extends LanService {
@@ -326,6 +327,29 @@ void main() {
     expect(find.byType(ShadDialog), findsNothing);
     expect(find.text('Mac Studio'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
+    await closeScreen(tester, service);
+  });
+
+  testWidgets('settings About links to the author and the original project', (
+    tester,
+  ) async {
+    final service = RecordingService();
+    await showScreen(tester, service);
+    await tester.tap(find.byIcon(LucideIcons.settings));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关于 EggplantChat'));
+    await tester.pumpAndSettle();
+    expect(find.text('作者 · uniquejava'), findsOneWidget);
+    expect(tester.widgetList<Link>(find.byType(Link)).map((link) => link.uri), [
+      Uri.parse('https://github.com/uniquejava'),
+      Uri.parse('https://github.com/uniquejava/EggplantChat'),
+    ]);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('本机设置'), findsOneWidget);
+    Navigator.of(tester.element(find.text('本机设置'))).pop();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     await closeScreen(tester, service);
   });
 

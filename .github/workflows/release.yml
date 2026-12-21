@@ -9,8 +9,21 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  check-version:
     if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify release tag matches pubspec
+        shell: ruby {0}
+        run: |
+          require "yaml"
+          version = YAML.safe_load_file("pubspec.yaml").fetch("version").split("+", 2).first
+          tag = ENV.fetch("GITHUB_REF_NAME")
+          abort "Expected tag v#{version} from pubspec.yaml, got #{tag}" unless tag == "v#{version}"
+
+  build:
+    needs: check-version
     uses: ./.github/workflows/ci.yml
 
   publish:
@@ -28,6 +41,10 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           name: EggplantChat ${{ github.ref_name }}
+          body: |
+            **macOS 13 及以上**：下载 DMG，将 EggplantChat 拖入「应用程序」。此版本使用 ad hoc 签名，未经 Apple 公证。如果首次打开时提示无法验证开发者，请参阅 [Apple 的首次打开说明](https://support.apple.com/zh-cn/102445)。
+
+            **Windows 10/11 x64**：下载 `*-windows-x64-setup.exe` 并运行安装向导。
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |

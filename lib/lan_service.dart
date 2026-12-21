@@ -55,7 +55,7 @@ class LanService {
   final List<ChatMessage> messages = [];
   final Set<String> _inflight = {};
   final Set<String> _probing = {};
-  final Map<String, String> _connectionTokens = {};
+  String _tokenSecret = newId() + newId();
   final Set<HttpClient> _clients = {};
   late String id;
   String name;
@@ -81,6 +81,9 @@ class LanService {
       final json =
           jsonDecode(await stateFile.readAsString()) as Map<String, dynamic>;
       id = checkedId(json, 'id');
+      if (json.containsKey('tokenSecret')) {
+        _tokenSecret = checkedFingerprint(json['tokenSecret']);
+      }
       final storedName = json['name'];
       if (storedName is String && storedName.trim().isNotEmpty) {
         name = _localName(storedName);
@@ -90,7 +93,10 @@ class LanService {
         peers[peer.id] = peer;
       }
       for (final m in json['messages'] as List) {
-        final message = ChatMessage.fromJson(Map<String, dynamic>.from(m));
+        final message = ChatMessage.fromJson(
+          Map<String, dynamic>.from(m),
+          fromLocalHistory: true,
+        );
         if (['sending', 'receiving'].contains(message.status)) {
           message.status = 'failed';
         }
@@ -120,14 +126,15 @@ class LanService {
       security,
     );
     _server!.idleTimeout = const Duration(seconds: 30);
+    await _removeInterruptedDownloads();
+    await save();
     _server!.listen(
-      (request) => unawaited(_handle(request)),
+      (request) => unawaited(handleRequest(request)),
       onError: (Object error) {
         warning = '接收服务异常：$error';
         notify();
       },
     );
-    await save();
     await _refreshAddresses();
     if (discovery) {
       try {
@@ -168,6 +175,23 @@ class LanService {
     notify();
   }
 
+  Future<void> _removeInterruptedDownloads() async {
+    final received = Directory('${directory.path}/received');
+    if (!await received.exists()) return;
+    final partialName = RegExp(r'^[a-f0-9]{32}/[a-f0-9]{32}/content\.part$');
+    await for (final entry in received.list(
+      recursive: true,
+      followLinks: false,
+    )) {
+      if (entry is File &&
+          partialName.hasMatch(
+            entry.uri.path.substring(received.uri.path.length),
+          )) {
+        await entry.delete();
+      }
+    }
+  }
+
   Future<void> save() => _save();
 
   Future<void> _save({ChatMessage? outgoing}) {
@@ -175,6 +199,7 @@ class LanService {
       final data = jsonEncode({
         'id': id,
         'name': name,
+        'tokenSecret': _tokenSecret,
         'peers': peers.values.map((p) => p.toJson()).toList(),
         'messages': [
           ...messages.map((m) => m.toJson()),
@@ -361,9 +386,18 @@ class LanService {
         token: peer.token,
       );
       if (json['id'] == peer.id) {
+        final remoteName = json['name'] == null
+            ? peer.name
+            : checkedDeviceName(json['name']);
+        final changed =
+            peer.name != remoteName ||
+            peer.host != candidate.host ||
+            peer.port != candidate.port;
+        peer.name = remoteName;
         peer.host = candidate.host;
         peer.port = candidate.port;
         peer.lastSeen = DateTime.now();
+        if (changed) await save();
         notify();
       }
     } on Object {
@@ -373,10 +407,13 @@ class LanService {
     }
   }
 
-  String _tokenFor(String remoteId) => _connectionTokens.putIfAbsent(
-    remoteId,
-    () => peers[remoteId]?.inboundToken ?? newId() + newId(),
-  );
+  // The first connection can be retried after a crash before the peer is saved.
+  String _tokenFor(String remoteId, String pin) =>
+      peers[remoteId]?.inboundToken ??
+      Hmac(
+        sha256,
+        utf8.encode(_tokenSecret),
+      ).convert(utf8.encode('$remoteId/$pin')).toString();
 
   Future<Peer> connect(
     String host,
@@ -420,7 +457,7 @@ class LanService {
       throw const HandshakeException('对方的设备证书已变化');
     }
     // Reserve the same token for simultaneous connections from both devices.
-    final inboundToken = _tokenFor(remoteId);
+    final inboundToken = _tokenFor(remoteId, remoteFingerprint!);
     final json = await _post(host, remotePort, '/v1/connect', {
       'targetId': remoteId,
       'id': id,
@@ -458,7 +495,7 @@ class LanService {
     await request.response.close();
   }
 
-  Future<void> _handle(HttpRequest request) async {
+  Future<void> handleRequest(HttpRequest request) async {
     try {
       if (request.method != 'POST') {
         await _reply(request, 405, {'error': '不支持的请求'});
@@ -486,7 +523,10 @@ class LanService {
         }
         final remoteId = checkedId(json, 'id');
         if (remoteId == id) throw const FormatException('不能连接本机');
-        final token = _tokenFor(remoteId);
+        final token = _tokenFor(
+          remoteId,
+          checkedFingerprint(json['fingerprint']),
+        );
         final peer = Peer.fromJson({
           ...json,
           'host': address.address,
@@ -519,7 +559,7 @@ class LanService {
       }
       peer.lastSeen = DateTime.now();
       if (request.uri.path == '/v1/ping') {
-        await _reply(request, 200, {'id': id});
+        await _reply(request, 200, {'id': id, 'name': name});
         return;
       }
       if (request.uri.path == '/v1/message') {
@@ -593,7 +633,7 @@ class LanService {
           )
           .firstOrNull;
       if (existing != null) {
-        await request.drain<void>();
+        await request.timeout(_uploadIdleTimeout).drain<void>();
         await _reply(request, 200, {'ok': true});
         return;
       }
@@ -602,18 +642,17 @@ class LanService {
       );
       await folder.create(recursive: true);
       partial = File('${folder.path}/content.part');
-      final output = partial.openWrite();
       var received = 0;
       var update = DateTime.now();
       messages.removeWhere(
         (m) => !m.outgoing && m.peerId == peer.id && m.id == message.id,
       );
       messages.add(message);
+      await save();
       notify();
+      final output = partial.openWrite();
       try {
-        await for (final chunk in request.timeout(
-          const Duration(seconds: 30),
-        )) {
+        await for (final chunk in request.timeout(_uploadIdleTimeout)) {
           received += chunk.length;
           if (received > message.size) throw const FormatException('附件超过声明的长度');
           output.add(chunk);
@@ -638,7 +677,6 @@ class LanService {
       message.progress = 1;
       await save();
       notify();
-      await _reply(request, 200, {'ok': true});
     } on Object {
       message.status = 'failed';
       message.error = '接收中断，请让对方重试';
@@ -648,6 +686,7 @@ class LanService {
     } finally {
       _inflight.remove(transferKey);
     }
+    await _reply(request, 200, {'ok': true});
   }
 
   Future<void> sendText(Peer peer, List<dynamic> delta) async {
@@ -665,9 +704,7 @@ class LanService {
   }
 
   Future<void> sendFile(Peer peer, File file) async {
-    if (await file.length() > 10 * 1024 * 1024 * 1024) {
-      throw const FormatException('单个附件最大为 10 GB');
-    }
+    checkedAttachmentSize(await file.length());
     final name = file.uri.pathSegments.last;
     final messageId = newId();
     final folder = Directory('${directory.path}/sent/$messageId');
@@ -675,7 +712,7 @@ class LanService {
     final ChatMessage message;
     try {
       final snapshot = await file.copy('${folder.path}/content');
-      final size = await snapshot.length();
+      final size = checkedAttachmentSize(await snapshot.length());
       final image = RegExp(
         r'\.(png|jpe?g|gif|webp|bmp)$',
         caseSensitive: false,
@@ -723,6 +760,7 @@ class LanService {
           token: peer.token,
         );
       } else {
+        checkedAttachmentSize(message.size);
         final file = File(message.path!);
         if (await file.length() != message.size ||
             (await sha256.bind(file.openRead()).first).toString() !=

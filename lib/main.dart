@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'chat_screen.dart';
 import 'lan_service.dart';
+import 'rich_clipboard.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -51,8 +52,9 @@ class _ChatAppState extends State<ChatApp> {
   }
 
   void _start() {
-    _service = LanService(widget.directory);
-    _startup = _service.start();
+    final directory = widget.directory;
+    _service = LanService(directory);
+    _startup = _service.start().then((_) => cleanupClipboardDrafts(directory));
   }
 
   @override

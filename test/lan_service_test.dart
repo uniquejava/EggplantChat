@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:eggplant_chat/lan_service.dart';
@@ -8,6 +9,82 @@ import 'package:eggplant_chat/models.dart';
 import 'package:eggplant_chat/rich_clipboard.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+// Models the source growing between the preflight and the completed copy.
+class GrowingFile extends Fake implements File {
+  @override
+  Uri get uri => Uri.file('growing.bin');
+
+  @override
+  Future<int> length() async => maxAttachmentSize;
+
+  @override
+  Future<File> copy(String path) async => OversizedSnapshot();
+}
+
+class OversizedSnapshot extends Fake implements File {
+  @override
+  Future<int> length() async => maxAttachmentSize + 1;
+}
+
+class _Headers extends Fake implements HttpHeaders {
+  _Headers(this.values);
+  final Map<String, String> values;
+  @override
+  String? value(String name) => values[name];
+  @override
+  ContentType? contentType;
+}
+
+class _Response extends Fake implements HttpResponse {
+  _Response({required this.loseAck});
+  final bool loseAck;
+  @override
+  int statusCode = 0;
+  @override
+  final headers = _Headers({});
+  @override
+  void write(Object? value) {}
+  @override
+  Future<HttpResponse> close() async {
+    if (loseAck) throw const SocketException('Connection closed before ACK');
+    return this;
+  }
+}
+
+// Exercise commit and acknowledgement independently of OS socket buffering.
+class _Upload extends Fake implements HttpRequest {
+  _Upload(
+    Peer peer,
+    Map<String, dynamic> metadata,
+    this.body, {
+    bool loseAck = false,
+  }) : response = _Response(loseAck: loseAck),
+       headers = _Headers({
+         'Authorization': 'Bearer ${peer.token}',
+         'X-Chat-Metadata': base64Url.encode(utf8.encode(jsonEncode(metadata))),
+       });
+  final Stream<Uint8List> body;
+  Duration? idleTimeout;
+  @override
+  final _Response response;
+  @override
+  final _Headers headers;
+  @override
+  final String method = 'POST';
+  @override
+  final Uri uri = Uri.parse('/v1/file');
+  @override
+  final int contentLength = 1;
+  @override
+  Stream<Uint8List> timeout(
+    Duration limit, {
+    void Function(EventSink<Uint8List>)? onTimeout,
+  }) {
+    idleTimeout = limit;
+    return body.timeout(limit, onTimeout: onTimeout);
+  }
+}
 
 void main() {
   late Directory temporary;
@@ -548,6 +625,151 @@ void main() {
     b = LanService(directory);
     await b.start(listenPort: 0, discovery: false);
     expect(b.messages.single.status, 'failed');
+  });
+
+  test(
+    'lost ACK and interrupted duplicate leave the committed file intact',
+    () async {
+      final peer = await connect();
+      final bytes = Uint8List.fromList([42]);
+      final metadata = {
+        'id': newId(),
+        'kind': 'file',
+        'name': 'answer.bin',
+        'size': bytes.length,
+        'digest': sha256.convert(bytes).toString(),
+      };
+      final first = _Upload(peer, metadata, Stream.value(bytes), loseAck: true);
+      await b.handleRequest(first);
+      expect(b.messages.single.status, 'sent');
+      final interrupted = _Upload(
+        peer,
+        metadata,
+        Stream.error(TimeoutException('idle')),
+      );
+      await b.handleRequest(interrupted);
+      expect(interrupted.idleTimeout, first.idleTimeout);
+      expect(interrupted.idleTimeout, const Duration(seconds: 30));
+      expect(interrupted.response.statusCode, 500);
+      final replay = _Upload(peer, metadata, Stream.value(bytes));
+      await b.handleRequest(replay);
+      expect(replay.response.statusCode, 200);
+      final saved = b.messages.single;
+      expect(saved.status, 'sent');
+      expect(await File(saved.path!).readAsBytes(), bytes);
+    },
+  );
+
+  test('oversized snapshot never reaches local history', () async {
+    final peer = await connect();
+    await expectLater(a.sendFile(peer, GrowingFile()), throwsFormatException);
+    expect(a.messages, isEmpty);
+    expect(await Directory('${a.directory.path}/sent').list().isEmpty, isTrue);
+    await a.close();
+    a = LanService(Directory('${temporary.path}/a'));
+    await a.start(listenPort: 0, discovery: false);
+    expect(a.messages, isEmpty);
+  });
+
+  test(
+    'old oversized outgoing snapshots keep the rest of history readable',
+    () async {
+      final peer = await connect();
+      await a.sendText(peer, [
+        {'insert': 'before the oversized snapshot\n'},
+      ]);
+      final directory = a.directory;
+      await a.close();
+      final stateFile = File('${directory.path}/state.json');
+      final state =
+          jsonDecode(await stateFile.readAsString()) as Map<String, dynamic>;
+      (state['messages'] as List).add({
+        'id': newId(),
+        'peerId': peer.id,
+        'kind': 'file',
+        'outgoing': true,
+        'time': DateTime.now().toIso8601String(),
+        'size': maxAttachmentSize + 1,
+        'digest': '0' * 64,
+        'name': 'growing.bin',
+        'status': 'sending',
+      });
+      await stateFile.writeAsString(jsonEncode(state));
+      a = LanService(directory);
+      await a.start(listenPort: 0, discovery: false);
+      expect(a.messages.first.plainText, 'before the oversized snapshot\n');
+      expect(a.messages.last.status, 'failed');
+      await a.retry(a.messages.last);
+      expect(a.messages.last.error, contains('10 GB'));
+      expect(b.messages, hasLength(1));
+    },
+  );
+
+  test(
+    'first connection can resume after only the receiver saves it',
+    () async {
+      final blocker = await Directory('${a.directory.path}/state.json.tmp')
+          .create();
+      await expectLater(connect(), throwsA(isA<FileSystemException>()));
+      expect(b.peers.containsKey(a.id), isTrue);
+      final token = b.peers[a.id]!.token;
+      await a.close();
+      await blocker.delete();
+      a = LanService(Directory('${temporary.path}/a'));
+      await a.start(listenPort: 0, discovery: false);
+      expect(a.peers, isEmpty);
+      final peer = await connect();
+      expect(peer.inboundToken, token);
+      await b.sendText(b.peers[a.id]!, [
+        {'insert': 'restored\n'},
+      ]);
+      expect(a.messages.single.plainText, 'restored\n');
+    },
+  );
+
+  test(
+    'startup removes orphaned partials and preserves completed files',
+    () async {
+      final peer = await connect();
+      final file = await File('${temporary.path}/data.bin')
+          .writeAsBytes([1, 2]);
+      await a.sendFile(peer, file);
+      final completed = File(b.messages.single.path!);
+      final directory = b.directory;
+      await b.close();
+      final folder = await Directory(
+        '${directory.path}/received/${a.id}/${newId()}',
+      ).create(recursive: true);
+      final partial = await File('${folder.path}/content.part')
+          .writeAsBytes([1]);
+      final unrelated = await File('${directory.path}/received/content.part')
+          .writeAsBytes([2]);
+      b = LanService(directory);
+      await b.start(listenPort: 0, discovery: false);
+      expect(await partial.exists(), isFalse);
+      expect(await unrelated.readAsBytes(), [2]);
+      expect(await completed.readAsBytes(), [1, 2]);
+    },
+  );
+
+  test('authenticated presence persists the renamed peer', () async {
+    final peer = await connect();
+    b.name = 'Renamed B';
+    await b.save();
+    final directory = a.directory;
+    await a.close();
+    a = LanService(directory);
+    await a.start(listenPort: 0);
+    // An immediate startup probe reads the name from the authenticated peer.
+    if (a.peers[peer.id]!.name != b.name) {
+      await a.changes
+          .firstWhere((_) => a.peers[peer.id]!.name == b.name)
+          .timeout(const Duration(seconds: 5));
+    }
+    await a.close();
+    a = LanService(directory);
+    await a.start(listenPort: 0, discovery: false);
+    expect(a.peers[peer.id]!.name, b.name);
   });
 
   test('document validation preserves whitespace and drops unsafe links', () {

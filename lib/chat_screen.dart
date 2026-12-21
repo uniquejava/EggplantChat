@@ -6,6 +6,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_theme.dart';
+import 'chat_about.dart';
 import 'chat_composer.dart';
 import 'lan_service.dart';
 import 'message_bubble.dart';
@@ -257,6 +258,11 @@ class _ChatScreenState extends State<ChatScreen> {
         title: const Text('本机设置'),
         constraints: const BoxConstraints(maxWidth: 460),
         actions: [
+          ShadButton.ghost(
+            onPressed: () => showChatAbout(dialogContext),
+            leading: const Icon(LucideIcons.info, size: 16),
+            child: const Text('关于 EggplantChat'),
+          ),
           ShadButton(
             onPressed: () async {
               if (name.text.trim().isEmpty) return;
@@ -820,6 +826,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         MessageBubble(
                           key: ValueKey('${message.outgoing}/${message.id}'),
                           message: message,
+                          onCopy: () => copyMessage(message, service.directory),
                           senderName: message.outgoing
                               ? '我 · ${service.name}'
                               : peer.name,

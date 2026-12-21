@@ -8,6 +8,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
+import 'package:flutter_quill/quill_delta.dart' show Delta;
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'app_theme.dart';
@@ -67,15 +68,22 @@ class _ChatComposerState extends State<ChatComposer> {
           : quill.Document.fromJson(draft._delta!),
       selection: const TextSelection.collapsed(offset: 0),
       readOnly: _sending,
+      onReplaceText: (_, _, data) => data is! Delta || data.isNotEmpty,
       config: quill.QuillControllerConfig(
         clipboardConfig: quill.QuillClipboardConfig(
-          onClipboardPaste: _pasteImage,
+          onClipboardPaste: _pasteAttachments,
           onRichTextPaste: (delta, external) async {
-            if (delta.toJson().any((op) => op['insert'] is! String)) {
-              widget.onError('含图片的内容请通过图片或附件按钮添加');
-              return null;
+            final text = delta.operations
+                .where((op) => op.isInsert && op.data is String)
+                .toList();
+            if (text.length == delta.operations.length) return delta;
+            widget.onError('内嵌图片请单独添加');
+            // Quill uses the original delta for null and replaces selections
+            // even for an empty delta unless the controller declines it.
+            if (text.every((op) => (op.data as String).trim().isEmpty)) {
+              return Delta();
             }
-            return delta;
+            return Delta.fromOperations(text);
           },
         ),
       ),
@@ -105,17 +113,21 @@ class _ChatComposerState extends State<ChatComposer> {
     setState(() {});
   }
 
-  Future<bool> _pasteImage() async {
+  Future<bool> _pasteAttachments() async {
     if (_sending) return true;
     final generation = _sendGeneration;
     try {
-      final file = await clipboardImage(widget.directory);
-      if (file == null) return false;
+      final files = await clipboardAttachments(widget.directory);
+      if (files.isEmpty) {
+        return !mounted || _sending || generation != _sendGeneration;
+      }
       if (!mounted || _sending || generation != _sendGeneration) {
-        await deleteClipboardImage(file);
+        for (final file in files) {
+          await deleteClipboardImage(file);
+        }
         return true;
       }
-      _files.add(file);
+      _files.addAll(files);
       _draftChanged();
       return true;
     } on Object catch (error) {
@@ -241,31 +253,42 @@ class _ChatComposerState extends State<ChatComposer> {
             if (_files.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: _files
-                      .map(
-                        (file) => ShadButton.secondary(
-                          size: ShadButtonSize.sm,
-                          enabled: !_sending,
-                          leading: const Icon(LucideIcons.paperclip, size: 14),
-                          trailing: const Icon(LucideIcons.x, size: 12),
-                          onPressed: () async {
-                            if (_sending || !_files.remove(file)) return;
-                            _draftChanged();
-                            await deleteClipboardImage(file);
-                          },
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 170),
-                            child: Text(
-                              file.uri.pathSegments.last,
-                              overflow: TextOverflow.ellipsis,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 104),
+                  child: SingleChildScrollView(
+                    primary: false,
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _files
+                          .map(
+                            (file) => ShadButton.secondary(
+                              size: ShadButtonSize.sm,
+                              enabled: !_sending,
+                              leading: const Icon(
+                                LucideIcons.paperclip,
+                                size: 14,
+                              ),
+                              trailing: const Icon(LucideIcons.x, size: 12),
+                              onPressed: () async {
+                                if (_sending || !_files.remove(file)) return;
+                                _draftChanged();
+                                await deleteClipboardImage(file);
+                              },
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 170,
+                                ),
+                                child: Text(
+                                  file.uri.pathSegments.last,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                      )
-                      .toList(),
+                          )
+                          .toList(),
+                    ),
+                  ),
                 ),
               ),
             SizedBox(

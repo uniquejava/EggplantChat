@@ -30,11 +30,19 @@ jobs:
           cache: true
 
       - run: flutter pub get --enforce-lockfile
-      - name: Analyze and test
+      - name: Analyze
         if: runner.os == 'macOS'
-        run: |
-          flutter analyze --no-pub
-          flutter test --no-pub
+        run: flutter analyze --no-pub
+
+      - name: Run unit and widget tests
+        run: flutter test --no-pub
+
+      - name: Test native macOS clipboard
+        if: runner.os == 'macOS'
+        timeout-minutes: 20
+        env:
+          EGGPLANT_CHAT_TEST_PASTEBOARD: '1'
+        run: flutter test --no-pub -d macos integration_test/rich_clipboard_test.dart
 
       - name: Build Release
         run: flutter build ${{ matrix.platform }} --release --no-pub

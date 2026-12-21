@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_quill/quill_delta.dart' show Delta;
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 void main() {
@@ -52,6 +53,74 @@ void main() {
     await tester.pump();
     return editor;
   }
+
+  testWidgets(
+    'mixed rich paste keeps styled text and excludes embedded images',
+    (tester) async {
+      final errors = <String>[];
+      final editor = await showComposer(
+        tester,
+        onSendText: (_) async {},
+        onError: errors.add,
+      );
+      final mixed = Delta()
+        ..insert('text', {'bold': true})
+        ..insert({'image': 'inline.png'})
+        ..insert(' after');
+      // Exercise the same callback and null-fallback used by Quill rich paste.
+      // ignore: experimental_member_use
+      final filter = editor.controller.config.clipboardConfig!.onRichTextPaste!;
+      final pasted = await filter(mixed, true) ?? mixed;
+      expect(pasted.toJson(), [
+        {
+          'insert': 'text',
+          'attributes': {'bold': true},
+        },
+        {'insert': ' after'},
+      ]);
+      final selectedText = editor.controller.document.toPlainText();
+      final onlyImage = Delta()
+        ..insert({'image': 'inline.png'})
+        ..insert('\n');
+      final rejected = await filter(onlyImage, true) ?? onlyImage;
+      editor.controller.replaceText(
+        0,
+        2,
+        rejected,
+        const TextSelection.collapsed(offset: 0),
+      );
+      expect(editor.controller.document.toPlainText(), selectedText);
+      expect(errors, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'bulk attachments scroll while the send button remains reachable',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(476, 420));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final files = List.generate(
+        35,
+        (i) => File('/tmp/long-attachment-file-name-$i.pdf'),
+      );
+      final sent = <File>[];
+      await showComposer(
+        tester,
+        onSendText: (_) async {},
+        onSendFile: (f) async => sent.add(f),
+        files: files,
+      );
+      expect(tester.takeException(), isNull);
+      final lastChip = find.text('long-attachment-file-name-34.pdf');
+      await tester.ensureVisible(lastChip);
+      await tester.tap(lastChip);
+      await tester.pump();
+      await tester.tap(find.text('发送'));
+      await tester.pump();
+      expect(sent, files.take(34).toList());
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Enter clears immediately while delivery is pending', (
     tester,

@@ -22,6 +22,7 @@ dependencies:
   characters: ^1.4.1
   crypto: ^3.0.8
   super_clipboard: ^0.9.1
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
@@ -34,3 +35,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/platforms/
+    - macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_128.png

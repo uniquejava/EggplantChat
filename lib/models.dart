@@ -4,6 +4,14 @@ import 'dart:math';
 import 'package:characters/characters.dart';
 
 const maxDeviceNameLength = 80;
+const maxAttachmentSize = 10 * 1024 * 1024 * 1024;
+
+int checkedAttachmentSize(Object? size) {
+  if (size is! int || size < 0 || size > maxAttachmentSize) {
+    throw const FormatException('单个附件最大为 10 GB');
+  }
+  return size;
+}
 
 String checkedDeviceName(Object? value) {
   if (value is! String ||
@@ -214,15 +222,25 @@ class ChatMessage {
     'status': status,
   };
 
-  factory ChatMessage.fromJson(Map<String, dynamic> json) {
+  factory ChatMessage.fromJson(
+    Map<String, dynamic> json, {
+    bool fromLocalHistory = false,
+  }) {
     final kind = requiredString(json, 'kind');
     if (!['text', 'file', 'image'].contains(kind)) {
       throw const FormatException('不支持的消息类型');
     }
-    final size = json['size'] ?? 0;
-    if (size is! int || size < 0 || size > 10 * 1024 * 1024 * 1024) {
-      throw const FormatException('单个附件最大为 10 GB');
-    }
+    final recordedSize = json['size'] ?? 0;
+    // Older versions could snapshot a growing file beyond the send limit.
+    final oversizedSnapshot =
+        fromLocalHistory &&
+        json['outgoing'] == true &&
+        kind != 'text' &&
+        recordedSize is int &&
+        recordedSize > maxAttachmentSize;
+    final size = oversizedSnapshot
+        ? recordedSize
+        : checkedAttachmentSize(recordedSize);
     return ChatMessage(
       id: checkedId(json, 'id'),
       peerId: checkedId(json, 'peerId'),
@@ -234,7 +252,9 @@ class ChatMessage {
       size: size,
       digest: kind == 'text' ? null : checkedFingerprint(json['digest']),
       path: json['path'] as String?,
-      status: json['status'] as String? ?? 'sent',
+      status: oversizedSnapshot
+          ? 'failed'
+          : json['status'] as String? ?? 'sent',
     );
   }
 }
